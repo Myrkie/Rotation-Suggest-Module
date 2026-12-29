@@ -1,14 +1,19 @@
 package com.myrkur
 
 import android.content.Context
-import android.os.Binder
-import android.os.Handler
 import android.util.Log
+import android.view.View
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.HapticFeedbackConstants
+import android.view.inputmethod.InputMethodManager
+import android.os.Handler
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 
 class SystemUiHookRegistry {
     object HookRegistry {
+
         /**
          * Hooks `RotationButtonController#setRotateSuggestionButtonState(boolean, boolean)`
          * Summary: Force enables rotation suggestion on next activation and disables future animation playback.
@@ -25,9 +30,10 @@ class SystemUiHookRegistry {
                 }
             )
         }
+
         /**
          * Hooks `com.android.systemui.navigationbar.RotationButtonController#rescheduleRotationTimeout(boolean)`
-         * Summary: cancels entire method allowing rotation icon to show indefinably
+         * Summary: Cancels entire method allowing rotation icon to show indefinitely.
          */
         fun disableRotationButtonTimeout(): ReflectionMethodHook {
             return ReflectionMethodHook(
@@ -40,6 +46,7 @@ class SystemUiHookRegistry {
                 }
             )
         }
+
         /**
          * Hooks KeyButtonDrawable#canAnimate().
          * Summary: Blocks animation if the call comes from RotationContextButton#setVisibility or getNewDrawable.
@@ -82,15 +89,13 @@ class SystemUiHookRegistry {
                         val rotationButton = XposedHelpers.getObjectField(controller, "mRotationButton")
 
                         if (!isNavVisible) {
-
                             XposedHelpers.callMethod(rotationButton, "hide")
-
-                            Log.d("RotationSuggest","RotationSuggest: Navbar hidden, hiding suggestion button")
-                        }else{
+                            Log.d("RotationSuggest", "RotationSuggest: Navbar hidden, hiding suggestion button")
+                        } else {
                             val handler = XposedHelpers.getObjectField(controller, "mMainThreadHandler") as Handler
                             handler.post {
                                 try {
-                                    XposedHelpers.callMethod(controller, "setRotateSuggestionButtonState", true)
+                                    XposedHelpers.callMethod(controller, "setRotateSuggestionButtonState", true, false)
                                     Log.d("RotationSuggest", "Navbar visible, showing suggestion button")
                                 } catch (e: Throwable) {
                                     Log.e("RotationSuggest", "Error showing suggestion button after delay", e)
@@ -99,7 +104,7 @@ class SystemUiHookRegistry {
                             }
                         }
                     } catch (e: Throwable) {
-                        Log.d("RotationSuggest","Error in navbar visibility hook", e)
+                        Log.d("RotationSuggest", "Error in navbar visibility hook", e)
                         XposedBridge.log(e)
                     }
                 }
@@ -108,6 +113,7 @@ class SystemUiHookRegistry {
 
         private var lastSuggestedRotation = -1
         private var sameSuggestionCount = 0
+
         /**
          * Hooks RotationButtonController#onRotateSuggestionClick(View).
          * Summary: Overrides the rotation logic to reset to 0 after receiving the same suggestion twice.
@@ -117,7 +123,7 @@ class SystemUiHookRegistry {
                 hookName = "overrideRotateSuggestionLogic()",
                 className = "com.android.systemui.navigationbar.RotationButtonController",
                 methodName = "onRotateSuggestionClick",
-                parameterTypes = arrayOf(android.view.View::class.java),
+                parameterTypes = arrayOf(View::class.java),
                 beforeHook = { param ->
                     try {
                         val controller = param.thisObject
@@ -147,10 +153,11 @@ class SystemUiHookRegistry {
                 }
             )
         }
+
         /**
          * Hooks RotationButtonController#onNavigationBarWindowVisibilityChange(Boolean).
          * Summary: Adds a long-press listener to the rotation button to open the system keyboard picker.
-         *          Uses a minimal IInputMethodClient stub to call the internal showInputMethodPickerFromSystem method.
+         *          Uses InputMethodManager to invoke the system keyboard picker.
          */
         fun addLongPressKeyboardPicker(): ReflectionMethodHook {
             return ReflectionMethodHook(
@@ -163,40 +170,28 @@ class SystemUiHookRegistry {
                         val controller = param.thisObject
                         val rotationButton = XposedHelpers.getObjectField(controller, "mRotationButton")
 
-                        val view = XposedHelpers.callMethod(rotationButton, "getCurrentView") as? android.view.View
+                        val view = XposedHelpers.callMethod(rotationButton, "getCurrentView") as? View
                             ?: return@ReflectionMethodHook
 
                         view.setOnLongClickListener {
                             try {
                                 val context = view.context
-                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                                val service = XposedHelpers.getObjectField(imm, "mService")
+                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
-                                val stubClass = XposedHelpers.findClass(
-                                    "com.android.internal.view.IInputMethodClient\$Stub",
-                                    null
-                                )
-                                val client = XposedHelpers.callStaticMethod(stubClass, "asInterface",
-                                    Binder()
-                                )
-
-                                XposedHelpers.callMethod(
-                                    service,
-                                    "showInputMethodPickerFromSystem",
-                                    client,
-                                    0,
-                                    0
-                                )
-
-                                Log.d("RotationSuggest", "Keyboard picker opened via long press")
-                                true
+                                if (imm == null) {
+                                    Log.e("RotationSuggest", "InputMethodManager unavailable")
+                                    false
+                                } else {
+                                    imm.showInputMethodPicker()
+                                    Log.d("RotationSuggest", "Keyboard picker opened via long press")
+                                    true
+                                }
                             } catch (e: Throwable) {
                                 Log.e("RotationSuggest", "Error showing IM picker", e)
                                 XposedBridge.log(e)
                                 false
                             }
                         }
-
                     } catch (e: Throwable) {
                         Log.e("RotationSuggest", "Error attaching long press", e)
                         XposedBridge.log(e)
@@ -210,11 +205,11 @@ class SystemUiHookRegistry {
                 hookName = "recentsLongPressRestartQuickstep()",
                 className = "com.android.systemui.navigationbar.buttons.KeyButtonView",
                 methodName = "onTouchEvent",
-                parameterTypes = arrayOf(android.view.MotionEvent::class.java),
+                parameterTypes = arrayOf(MotionEvent::class.java),
                 beforeHook = { param ->
                     try {
-                        val view = param.thisObject as android.view.View
-                        val event = param.args[0] as android.view.MotionEvent
+                        val view = param.thisObject as View
+                        val event = param.args[0] as MotionEvent
                         val context = view.context
 
                         val recentsId = context.resources.getIdentifier(
@@ -225,14 +220,14 @@ class SystemUiHookRegistry {
 
                         if (view.id != recentsId) return@ReflectionMethodHook
 
-                        if (event.action == android.view.MotionEvent.ACTION_DOWN) {
+                        if (event.action == MotionEvent.ACTION_DOWN) {
                             view.postDelayed({
                                 if (view.isPressed) {
                                     try {
                                         Runtime.getRuntime().exec(arrayOf("su", "-c", "pkill launcher3"))
 
                                         view.performHapticFeedback(
-                                            android.view.HapticFeedbackConstants.LONG_PRESS
+                                            HapticFeedbackConstants.LONG_PRESS
                                         )
 
                                         Log.d("RotationSuggest", "Restarting QuickStep")
@@ -241,7 +236,7 @@ class SystemUiHookRegistry {
                                         XposedBridge.log(e)
                                     }
                                 }
-                            }, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                            }, ViewConfiguration.getLongPressTimeout().toLong())
                         }
 
                     } catch (e: Throwable) {
@@ -276,10 +271,7 @@ class SystemUiHookRegistry {
 
                         if (autoHideController == null) {
                             param.args[0] = false
-                            Log.w(
-                                "RotationSuggest",
-                                "AutoHideController is null; skipping touchAutoHide()"
-                            )
+                            XposedBridge.log("AutoHideController is null; skipping touchAutoHide()")
                         }
                     } catch (e: Throwable) {
                         Log.e("RotationSuggest", "AutoHide null-guard failed", e)
