@@ -252,6 +252,43 @@ class SystemUiHookRegistry {
             )
         }
 
+        /**
+         * Hooks NavigationBarView#lambda$new$1(Boolean).
+         *
+         * Summary: Prevents a NullPointerException when the rotation suggestion
+         * button changes visibility before AutoHideController is initialized.
+         *
+         * Skips touchAutoHide() when the controller is null while preserving
+         * notifyActiveTouchRegions() and normal callback execution.
+         */
+        fun preventRotationAutoHideNullCrash(): ReflectionMethodHook {
+            return ReflectionMethodHook(
+                hookName = "preventRotationAutoHideNullCrash()",
+                className = "com.android.systemui.navigationbar.NavigationBarView",
+                methodName = "lambda\$new$1",
+                parameterTypes = arrayOf(Boolean::class.javaObjectType),
+                beforeHook = { param ->
+                    try {
+                        val autoHideController = XposedHelpers.getObjectField(
+                            param.thisObject,
+                            "mAutoHideController"
+                        )
+
+                        if (autoHideController == null) {
+                            param.args[0] = false
+                            Log.w(
+                                "RotationSuggest",
+                                "AutoHideController is null; skipping touchAutoHide()"
+                            )
+                        }
+                    } catch (e: Throwable) {
+                        Log.e("RotationSuggest", "AutoHide null-guard failed", e)
+                        XposedBridge.log(e)
+                    }
+                }
+            )
+        }
+
         fun allHooks(): List<ReflectionMethodHook> = listOf(
             disableRotateSuggestion(),
             disableRotationButtonTimeout(),
@@ -259,7 +296,8 @@ class SystemUiHookRegistry {
             hideSuggestionWhenNavbarHidden(),
             overrideRotateSuggestionLogic(),
             addLongPressKeyboardPicker(),
-            recentsLongPressRestartQuickstep()
+            recentsLongPressRestartQuickstep(),
+            preventRotationAutoHideNullCrash()
         )
     }
 }

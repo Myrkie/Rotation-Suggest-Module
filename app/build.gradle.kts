@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "com.myrkur.rotationsuggest"
-        minSdk = 31
+        minSdk = 30
         targetSdk = 36
         versionCode = 1
-        versionName = "4.0"
+        versionName = "4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
