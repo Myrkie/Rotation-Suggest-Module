@@ -1,6 +1,7 @@
 package com.myrkur
 
 import android.content.Context
+import android.os.Binder
 import android.util.Log
 import android.view.View
 import android.view.MotionEvent
@@ -157,7 +158,7 @@ class SystemUiHookRegistry {
         /**
          * Hooks RotationButtonController#onNavigationBarWindowVisibilityChange(Boolean).
          * Summary: Adds a long-press listener to the rotation button to open the system keyboard picker.
-         *          Uses InputMethodManager to invoke the system keyboard picker.
+         *          Uses a minimal IInputMethodClient stub to call the internal showInputMethodPickerFromSystem method.
          */
         fun addLongPressKeyboardPicker(): ReflectionMethodHook {
             return ReflectionMethodHook(
@@ -170,22 +171,21 @@ class SystemUiHookRegistry {
                         val controller = param.thisObject
                         val rotationButton = XposedHelpers.getObjectField(controller, "mRotationButton")
 
-                        val view = XposedHelpers.callMethod(rotationButton, "getCurrentView") as? View
-                            ?: return@ReflectionMethodHook
+                        val view = XposedHelpers.callMethod(rotationButton, "getCurrentView") as? View ?: return@ReflectionMethodHook
 
                         view.setOnLongClickListener {
                             try {
                                 val context = view.context
-                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                                val service = XposedHelpers.getObjectField(imm, "mService")
 
-                                if (imm == null) {
-                                    Log.e("RotationSuggest", "InputMethodManager unavailable")
-                                    false
-                                } else {
-                                    imm.showInputMethodPicker()
-                                    Log.d("RotationSuggest", "Keyboard picker opened via long press")
-                                    true
-                                }
+                                val stubClass = XposedHelpers.findClass("com.android.internal.view.IInputMethodClient\$Stub", null)
+                                val client = XposedHelpers.callStaticMethod(stubClass, "asInterface", Binder())
+
+                                XposedHelpers.callMethod(service, "showInputMethodPickerFromSystem", client, 0, 0)
+
+                                Log.d("RotationSuggest", "Keyboard picker opened via long press")
+                                true
                             } catch (e: Throwable) {
                                 Log.e("RotationSuggest", "Error showing IM picker", e)
                                 XposedBridge.log(e)
@@ -264,10 +264,7 @@ class SystemUiHookRegistry {
                 parameterTypes = arrayOf(Boolean::class.javaObjectType),
                 beforeHook = { param ->
                     try {
-                        val autoHideController = XposedHelpers.getObjectField(
-                            param.thisObject,
-                            "mAutoHideController"
-                        )
+                        val autoHideController = XposedHelpers.getObjectField(param.thisObject, "mAutoHideController")
 
                         if (autoHideController == null) {
                             param.args[0] = false
